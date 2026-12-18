@@ -3,5 +3,5 @@
 // NEVER put a "secret" or "service_role" key here.
 window.VP_CONFIG = {
   url: "https://rqxefjmstigluadhpqzn.supabase.co",
-  key: "PASTE-PUBLISHABLE-KEY-HERE"
+  key: "sb_publishable_H6XGAZ7fG6jutNo1Jt8Lqw_wRALLJ1k"
 };
