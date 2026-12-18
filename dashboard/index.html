@@ -1,0 +1,416 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Voice Pulse · UXness</title>
+<style>
+  :root{--accent:#534AB7;--ink:#1d1b2e;--muted:#6b6880;--line:#e6e4f0;--bg:#f7f6fb;--card:#fff;--err:#b3261e}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+  .wrap{max-width:880px;margin:0 auto;padding:24px 16px 64px}
+  header.top{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px}
+  .brand{font-weight:700;font-size:17px}.brand span{color:var(--accent)}
+  .who{font-size:13px;color:var(--muted);display:flex;gap:10px;align-items:center}
+  nav.tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin-bottom:20px}
+  nav.tabs button{background:none;border:0;padding:10px 14px;font:inherit;color:var(--muted);cursor:pointer;border-bottom:2px solid transparent;margin-bottom:-1px}
+  nav.tabs button[aria-selected=true]{color:var(--accent);border-bottom-color:var(--accent);font-weight:600}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px;margin-bottom:16px}
+  .card h2{margin:0 0 4px;font-size:16px}
+  .muted{color:var(--muted);font-size:13px}
+  .err{color:var(--err)}
+  .stats{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-bottom:16px}
+  .stat{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px}
+  .stat b{display:block;font-size:26px;line-height:1.1}
+  .bars{display:flex;align-items:flex-end;gap:6px;height:90px;margin-top:12px}
+  .bar{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%;font-size:11px;color:var(--muted)}
+  .bar i{display:block;width:100%;background:var(--accent);border-radius:4px 4px 0 0;min-height:2px;opacity:.85}
+  .bar.zero i{background:var(--line)}
+  .note{display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px;padding:12px 0;border-top:1px solid var(--line)}
+  .note:first-child{border-top:0}
+  .note .meta{flex:1 1 240px;min-width:0}
+  .note .path{font-weight:600;overflow-wrap:anywhere}
+  .note .sub{font-size:12px;color:var(--muted)}
+  button.btn,a.btn{font:inherit;font-size:13px;padding:7px 12px;border-radius:8px;border:1px solid var(--line);background:#fff;color:var(--ink);cursor:pointer;text-decoration:none;display:inline-block}
+  button.btn.main{background:var(--accent);border-color:var(--accent);color:#fff}
+  button.btn.on{border-color:var(--accent);color:var(--accent);font-weight:600}
+  button.btn.danger{color:var(--err)}
+  button.btn:disabled{opacity:.5;cursor:default}
+  input[type=email],input[type=text],textarea{width:100%;font:inherit;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:#fff;color:var(--ink)}
+  textarea{resize:vertical;min-height:70px}
+  label{display:block;font-weight:600;margin:0 0 6px}
+  .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;align-items:center}
+  .chips{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+  pre.code{background:#1d1b2e;color:#eceaf7;padding:14px;border-radius:10px;overflow:auto;font:12.5px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap;word-break:break-all;margin:10px 0 0}
+  ol.steps{padding-left:20px;margin:8px 0 0}
+  ol.steps li{margin-bottom:6px}
+  .login{max-width:380px;margin:12vh auto 0}
+  .login .card{padding:24px}
+  .ok{color:#1b6e3a;font-size:13px}
+  @media(max-width:560px){.stats{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<div class="wrap" id="app"></div>
+
+<script src="config.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script>
+(function () {
+  'use strict';
+
+  var cfg = window.VP_CONFIG || {};
+  var app = document.getElementById('app');
+  var sb = null, project = null, tab = 'inbox', shownFor, currentAudio = null, currentBtn = null;
+
+  var WIDGET_SRC = 'https://uxdabhi.github.io/uxness-voice-pulse/widget/widget.js';
+  var PRIVACY_URL = 'https://www.uxness.in/p/uxness-voice-pulse-privacy-notice.html';
+  var STARTERS = [
+    'Got 30 seconds? Tell us what you think of this page.',
+    'What were you hoping to find here?',
+    'What would make this page more useful to you?'
+  ];
+
+  /* ---------- tiny helpers (everything from visitors goes in via textContent) ---------- */
+  function el(tag, props, kids) {
+    var n = document.createElement(tag);
+    props = props || {};
+    Object.keys(props).forEach(function (k) {
+      var v = props[k];
+      if (k === 'text') n.textContent = v;
+      else if (k === 'class') n.className = v;
+      else if (k.slice(0, 2) === 'on') n.addEventListener(k.slice(2), v);
+      else n.setAttribute(k, v);
+    });
+    (kids || []).forEach(function (c) {
+      if (c != null) n.appendChild(typeof c === 'string' ? document.createTextNode(c) : c);
+    });
+    return n;
+  }
+  function clear(n) { while (n.firstChild) n.removeChild(n.firstChild); }
+  function fmtDate(iso) {
+    return new Date(iso).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+  }
+  function dayKey(d) { return d.toISOString().slice(0, 10); }
+  function attrEscape(s) {
+    return String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  }
+
+  /* ---------- start ---------- */
+  function init() {
+    if (!cfg.url || !cfg.key || cfg.key.indexOf('PASTE') === 0) {
+      return fail('This dashboard is not set up yet: the publishable key is missing in config.js.');
+    }
+    if (!window.supabase) return fail('Could not load the sign-in library. Please check your connection and refresh.');
+    sb = window.supabase.createClient(cfg.url, cfg.key);
+    sb.auth.onAuthStateChange(function (ev, session) {
+      if (ev === 'INITIAL_SESSION' || ev === 'SIGNED_IN' || ev === 'SIGNED_OUT') route(session);
+    });
+  }
+  function fail(msg) {
+    clear(app);
+    app.appendChild(el('div', { class: 'card' }, [el('p', { class: 'err', text: msg })]));
+  }
+  function route(session) {
+    var id = session && session.user ? session.user.id : null;
+    if (id === shownFor) return;
+    shownFor = id;
+    if (id) loadProject(session.user); else showLogin();
+  }
+
+  /* ---------- sign in (magic link, existing users only) ---------- */
+  function showLogin() {
+    clear(app);
+    var msg = el('p', { class: 'muted' });
+    var email = el('input', { type: 'email', id: 'email', required: 'required', autocomplete: 'email', placeholder: 'you@example.com' });
+    var btn = el('button', { class: 'btn main', type: 'submit', text: 'Email me a sign-in link' });
+    var form = el('form', {}, [
+      el('label', { for: 'email', text: 'Email' }), email,
+      el('div', { class: 'row' }, [btn]), msg
+    ]);
+    form.addEventListener('submit', function (e) {
+      e.preventDefault();
+      btn.disabled = true; msg.className = 'muted'; msg.textContent = 'Sending…';
+      sb.auth.signInWithOtp({
+        email: email.value.trim(),
+        options: { shouldCreateUser: false, emailRedirectTo: location.origin + location.pathname }
+      }).then(function (r) {
+        if (r.error && r.error.status === 429) {
+          msg.className = 'err'; msg.textContent = 'Too many requests. Please wait a few minutes and try again.';
+          btn.disabled = false; return;
+        }
+        msg.className = 'ok';
+        msg.textContent = 'If that email has access, a sign-in link is on its way. Check your inbox (and spam).';
+      });
+    });
+    app.appendChild(el('div', { class: 'login' }, [
+      el('div', { class: 'brand', text: 'UXness ' }, [el('span', { text: 'Voice Pulse' })]),
+      el('div', { class: 'card', style: 'margin-top:14px' }, [
+        el('h2', { text: 'Owner sign-in' }),
+        el('p', { class: 'muted', text: 'No password needed. We email you a one-time link.' }),
+        form
+      ])
+    ]));
+  }
+
+  /* ---------- project + shell ---------- */
+  function loadProject(user) {
+    clear(app); app.appendChild(el('p', { class: 'muted', text: 'Loading…' }));
+    sb.from('projects').select('*').order('created_at').limit(1).then(function (r) {
+      if (r.error || !r.data || !r.data.length) {
+        clear(app);
+        app.appendChild(el('div', { class: 'card' }, [
+          el('h2', { text: 'No project found' }),
+          el('p', { class: 'muted', text: 'You are signed in as ' + user.email + ', but no project belongs to this account.' }),
+          el('button', { class: 'btn', text: 'Sign out', onclick: signOut })
+        ]));
+        return;
+      }
+      project = r.data[0];
+      showShell(user);
+    });
+  }
+  function signOut() { sb.auth.signOut(); }
+
+  function showShell(user) {
+    clear(app);
+    var body = el('div', { id: 'body' });
+    var tabs = el('nav', { class: 'tabs', role: 'tablist' });
+    [['inbox', 'Inbox'], ['settings', 'Widget settings']].forEach(function (t) {
+      tabs.appendChild(el('button', {
+        role: 'tab', 'aria-selected': String(tab === t[0]), text: t[1],
+        onclick: function () { tab = t[0]; showShell(user); }
+      }));
+    });
+    app.appendChild(el('header', { class: 'top' }, [
+      el('div', { class: 'brand', text: 'UXness ' }, [el('span', { text: 'Voice Pulse' })]),
+      el('div', { class: 'who' }, [el('span', { text: user.email }), el('button', { class: 'btn', text: 'Sign out', onclick: signOut })])
+    ]));
+    app.appendChild(tabs);
+    app.appendChild(body);
+    if (tab === 'inbox') renderInbox(body); else renderSettings(body);
+  }
+
+  /* ---------- Inbox ---------- */
+  function renderInbox(box) {
+    box.appendChild(el('p', { class: 'muted', text: 'Loading your voice notes…' }));
+    Promise.all([
+      sb.from('daily_counts').select('day,count').eq('project_id', project.id).order('day', { ascending: false }).limit(400),
+      sb.from('voice_notes').select('id,page_path,device,duration_ms,audio_path,created_at,expires_at')
+        .eq('project_id', project.id).order('created_at', { ascending: false }).limit(100)
+    ]).then(function (res) {
+      if (res[0].error || res[1].error) throw new Error('load');
+      var notes = res[1].data;
+      var paths = notes.map(function (n) { return n.audio_path; });
+      var urls = {};
+      var p = paths.length ? sb.storage.from('voice-notes').createSignedUrls(paths, 3600) : Promise.resolve({ data: [] });
+      return p.then(function (ur) {
+        (ur.data || []).forEach(function (u) { if (u.signedUrl) urls[u.path] = u.signedUrl; });
+        drawInbox(box, res[0].data, notes, urls);
+      });
+    }).catch(function () {
+      clear(box);
+      box.appendChild(el('p', { class: 'err', text: 'Could not load your notes. Please refresh the page.' }));
+    });
+  }
+
+  function drawInbox(box, counts, notes, urls) {
+    clear(box);
+    var byDay = {}, total = 0;
+    counts.forEach(function (c) { byDay[c.day] = c.count; total += c.count; });
+
+    var days = [], last7 = 0, max = 1, i, d, k;
+    for (i = 13; i >= 0; i--) {
+      d = new Date(); d.setUTCDate(d.getUTCDate() - i);
+      k = dayKey(d);
+      days.push({ key: k, label: String(d.getUTCDate()), n: byDay[k] || 0 });
+    }
+    days.forEach(function (x, idx) { if (idx >= 7) last7 += x.n; if (x.n > max) max = x.n; });
+
+    function stat(n, label) { return el('div', { class: 'stat' }, [el('b', { text: String(n) }), el('span', { class: 'muted', text: label })]); }
+    box.appendChild(el('div', { class: 'stats' }, [
+      stat(total, 'voice notes received'), stat(last7, 'in the last 7 days'), stat('30 days', 'before audio is deleted')
+    ]));
+
+    var bars = el('div', { class: 'bars' });
+    days.forEach(function (x) {
+      var i2 = el('i', { style: 'height:' + Math.round((x.n / max) * 100) + '%', title: x.key + ': ' + x.n });
+      bars.appendChild(el('div', { class: 'bar' + (x.n ? '' : ' zero'), title: x.key + ': ' + x.n }, [i2, el('span', { text: x.label })]));
+    });
+    box.appendChild(el('div', { class: 'card' }, [
+      el('h2', { text: 'Last 14 days' }),
+      el('p', { class: 'muted', text: 'Totals stay here even after the audio is deleted.' }), bars
+    ]));
+
+    var list = el('div', { class: 'card' }, [el('h2', { text: 'Voice notes' })]);
+    if (!notes.length) {
+      list.appendChild(el('p', { class: 'muted', text: 'Nothing yet. Once the widget is on your site, notes appear here.' }));
+    }
+    notes.forEach(function (n) { list.appendChild(noteRow(n, urls[n.audio_path])); });
+    box.appendChild(list);
+  }
+
+  function noteRow(n, url) {
+    var daysLeft = Math.max(0, Math.ceil((new Date(n.expires_at) - Date.now()) / 86400000));
+    var audio = null, speed = 1;
+    var row = el('div', { class: 'note' });
+    var playBtn = el('button', { class: 'btn main', text: 'Play' });
+    var s1 = el('button', { class: 'btn on', text: '1x' });
+    var s15 = el('button', { class: 'btn', text: '1.5x' });
+    var del = el('button', { class: 'btn danger', text: 'Delete' });
+
+    if (!url) { playBtn.disabled = true; playBtn.textContent = 'Unavailable'; }
+
+    playBtn.addEventListener('click', function () {
+      if (!audio) {
+        audio = new Audio(url);
+        audio.addEventListener('ended', function () { playBtn.textContent = 'Play'; });
+      }
+      if (!audio.paused) { audio.pause(); playBtn.textContent = 'Play'; return; }
+      if (currentAudio && currentAudio !== audio) { currentAudio.pause(); if (currentBtn) currentBtn.textContent = 'Play'; }
+      currentAudio = audio; currentBtn = playBtn;
+      audio.playbackRate = speed;
+      var pr = audio.play();
+      playBtn.textContent = 'Pause';
+      if (pr && pr.catch) pr.catch(function () { playBtn.textContent = 'Play'; });
+    });
+    function setSpeed(v) {
+      speed = v;
+      if (audio) audio.playbackRate = v;
+      s1.className = 'btn' + (v === 1 ? ' on' : '');
+      s15.className = 'btn' + (v === 1.5 ? ' on' : '');
+    }
+    s1.addEventListener('click', function () { setSpeed(1); });
+    s15.addEventListener('click', function () { setSpeed(1.5); });
+
+    del.addEventListener('click', function () {
+      if (!window.confirm('Delete this voice note and its audio? This cannot be undone.')) return;
+      del.disabled = true;
+      sb.storage.from('voice-notes').remove([n.audio_path]).then(function (r) {
+        if (r.error) throw r.error;
+        return sb.from('voice_notes').delete().eq('id', n.id);
+      }).then(function (r) {
+        if (r.error) throw r.error;
+        if (audio) audio.pause();
+        row.remove();
+      }).catch(function () {
+        del.disabled = false;
+        window.alert('Could not delete that note. Please try again.');
+      });
+    });
+
+    row.appendChild(el('div', { class: 'meta' }, [
+      el('div', { class: 'path', text: n.page_path }),
+      el('div', { class: 'sub', text: fmtDate(n.created_at) + ' · ' + (n.device || 'device unknown') + ' · ' +
+        Math.round(n.duration_ms / 1000) + 's · ' + daysLeft + (daysLeft === 1 ? ' day left' : ' days left') })
+    ]));
+    row.appendChild(el('div', { class: 'row', style: 'margin:0' }, [playBtn, s1, s15, del]));
+    return row;
+  }
+
+  /* ---------- Widget settings ---------- */
+  function embedCode() {
+    return '<script async="async"\n' +
+      '  src="' + WIDGET_SRC + '"\n' +
+      '  data-project="' + project.id + '"\n' +
+      '  data-endpoint="' + cfg.url + '/functions/v1/submit"\n' +
+      '  data-privacy-url="' + PRIVACY_URL + '"\n' +
+      '  data-prompt="' + attrEscape(project.prompt_question) + '"></script' + '>';
+  }
+
+  function copyText(text, done) {
+    function fallback() {
+      var t = el('textarea', { style: 'position:fixed;left:-999px' });
+      t.value = text; document.body.appendChild(t); t.select();
+      try { document.execCommand('copy'); done(true); } catch (e) { done(false); }
+      t.remove();
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(function () { done(true); }, fallback);
+    } else fallback();
+  }
+
+  function renderSettings(box) {
+    /* question */
+    var q = el('textarea', { id: 'q', maxlength: '140' });
+    q.value = project.prompt_question;
+    var qMsg = el('span', { class: 'ok' });
+    var chips = el('div', { class: 'chips' });
+    STARTERS.forEach(function (s) {
+      chips.appendChild(el('button', { class: 'btn', type: 'button', text: s, onclick: function () { q.value = s; } }));
+    });
+    var saveQ = el('button', { class: 'btn main', text: 'Save question', onclick: function () {
+      var v = q.value.trim();
+      if (!v) { qMsg.className = 'err'; qMsg.textContent = 'The question cannot be empty.'; return; }
+      saveQ.disabled = true;
+      sb.from('projects').update({ prompt_question: v }).eq('id', project.id).then(function (r) {
+        saveQ.disabled = false;
+        if (r.error) { qMsg.className = 'err'; qMsg.textContent = 'Could not save. Please try again.'; return; }
+        project.prompt_question = v; code.textContent = embedCode();
+        qMsg.className = 'ok'; qMsg.textContent = 'Saved. If the widget is already installed, copy the embed code again and replace the old one.';
+      });
+    } });
+
+    /* allowed websites */
+    var dom = el('input', { type: 'text', id: 'dom' });
+    dom.value = (project.allowed_domains || []).join(', ');
+    var dMsg = el('span', { class: 'ok' });
+    var saveD = el('button', { class: 'btn main', text: 'Save websites', onclick: function () {
+      var list = dom.value.split(',').map(function (s) {
+        return s.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
+      }).filter(Boolean);
+      saveD.disabled = true;
+      sb.from('projects').update({ allowed_domains: list }).eq('id', project.id).then(function (r) {
+        saveD.disabled = false;
+        if (r.error) { dMsg.className = 'err'; dMsg.textContent = 'Could not save. Please try again.'; return; }
+        project.allowed_domains = list; dom.value = list.join(', ');
+        dMsg.className = 'ok'; dMsg.textContent = 'Saved.';
+      });
+    } });
+
+    /* embed code */
+    var code = el('pre', { class: 'code', text: embedCode() });
+    var cMsg = el('span', { class: 'ok' });
+    var copyBtn = el('button', { class: 'btn main', text: 'Copy code', onclick: function () {
+      copyText(code.textContent, function (ok) {
+        cMsg.className = ok ? 'ok' : 'err';
+        cMsg.textContent = ok ? 'Copied.' : 'Could not copy. Select the code and copy it by hand.';
+      });
+    } });
+
+    box.appendChild(el('div', { class: 'card' }, [
+      el('h2', { text: 'Question visitors see' }),
+      el('p', { class: 'muted', text: 'Keep it short and open. One question works best.' }),
+      q, chips, el('div', { class: 'row' }, [saveQ, qMsg])
+    ]));
+    box.appendChild(el('div', { class: 'card' }, [
+      el('h2', { text: 'Allowed websites' }),
+      el('p', { class: 'muted', text: 'Notes are only accepted from these sites. Separate with commas. A site also covers its www version.' }),
+      dom, el('div', { class: 'row' }, [saveD, dMsg])
+    ]));
+    box.appendChild(el('div', { class: 'card' }, [
+      el('h2', { text: 'Embed code' }),
+      el('p', { class: 'muted', text: 'Paste this once on your site. It adds the floating Voice note button.' }),
+      code, el('div', { class: 'row' }, [copyBtn, cMsg]),
+      el('h2', { text: 'How to add it to Blogger', style: 'margin-top:18px' }),
+      el('ol', { class: 'steps' }, [
+        el('li', { text: 'In Blogger, open Theme, then the arrow next to Customize, then Edit HTML.' }),
+        el('li', { text: 'Click inside the code and find the closing </body> line near the bottom (Ctrl+F or ⌘F helps).' }),
+        el('li', { text: 'Paste the embed code on the line just above </body>.' }),
+        el('li', { text: 'Click Save, then open one of your posts and look for the button at the bottom corner.' })
+      ]),
+      el('p', { class: 'muted', text: 'To switch it off, delete those lines and save again.' })
+    ]));
+    box.appendChild(el('div', { class: 'card' }, [
+      el('h2', { text: 'Privacy' }),
+      el('p', { class: 'muted', text: 'Voice notes are deleted automatically after 30 days. No cookies, no stored IP addresses, and only the page path is saved.' }),
+      el('a', { class: 'btn', href: PRIVACY_URL, target: '_blank', rel: 'noopener', text: 'View the privacy notice' })
+    ]));
+  }
+
+  init();
+})();
+</script>
+</body>
+</html>
