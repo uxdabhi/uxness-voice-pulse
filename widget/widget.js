@@ -251,12 +251,25 @@
     var fd = new FormData();
     Object.keys(meta).forEach(function (k) { fd.append(k, meta[k]); });
     fd.append('audio', blob, 'note');
+    var FRIENDLY = {
+      site_not_allowed: 'This website is not set up to collect notes yet.',
+      too_many: 'Too many notes sent. Please try again in a few minutes.',
+      bad_size: 'That recording is too large. Please record a shorter note.',
+      bad_duration: 'That recording could not be accepted. Please try again.',
+      bad_type: 'This browser\u2019s recording format is not supported.',
+      bad_project: 'This widget is not set up correctly.'
+    };
+    function failed(text) { setState('review'); setMsg(text); }
     fetch(cfg.endpoint, { method: 'POST', body: fd }).then(function (r) {
-      if (!r.ok) throw new Error('bad status');
-      finishSend();
-    }).catch(function () {
-      setState('review');
-      setMsg('Couldn\u2019t send your note. Try again.');
+      if (r.ok) { finishSend(); return; }
+      return r.json().catch(function () { return {}; }).then(function (j) {
+        var code = (j && j.error) || ('status_' + r.status);
+        if (window.console) console.warn('[Voice Pulse] send failed:', r.status, code);
+        failed(FRIENDLY[code] || 'Something went wrong on our side. Please try again later.');
+      });
+    }).catch(function (e) {
+      if (window.console) console.warn('[Voice Pulse] send failed (network or blocked):', e && e.message);
+      failed('Couldn\u2019t reach the server. Check your connection and try again.');
     });
   }
   function finishSend() {
